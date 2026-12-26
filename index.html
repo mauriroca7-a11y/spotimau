@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Spotimau</title>
+<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#0e0e10">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:#0e0e10;color:#fff;font-family:system-ui,sans-serif;padding:16px 16px 210px;max-width:640px;margin:auto}
+h1{font-size:26px;color:#ff3b47;margin-bottom:12px}
+h2{font-size:20px;margin:6px 0 12px}
+button,input,select{font:inherit;color:inherit;border:0;background:none}
+.btn{background:#d61f2c;color:#fff;font-weight:700;border-radius:30px;padding:12px 18px;cursor:pointer;display:inline-block;margin:0 6px 10px 0}
+.btn.g{background:#26262b;color:#fff}
+.btn.r{background:#3a1f22;color:#ff8a8a}
+#q{width:100%;background:#1c1c20;border-radius:10px;padding:13px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 4px;cursor:pointer}
+.art{width:46px;height:46px;border-radius:8px;background:#26262b;display:grid;place-items:center;flex:none;font-size:20px}
+.t{flex:1;min-width:0}.t b,.t small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t small{color:#999}.row.on b{color:#ff3b47}
+.more{font-size:22px;color:#999;padding:6px 10px}
+.empty{color:#999;text-align:center;padding:40px 10px;line-height:1.5}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#161619;padding-bottom:env(safe-area-inset-bottom);z-index:3}
+nav button{flex:1;padding:14px;color:#888}nav button.on{color:#fff;font-weight:700}
+#player{position:fixed;left:8px;right:8px;bottom:calc(58px + env(safe-area-inset-bottom));background:#222228;border-radius:16px;padding:10px 12px;max-width:624px;margin:auto;z-index:3;display:none}
+#player .t{text-align:center}
+#seek{width:100%;accent-color:#ff3b47;margin:6px 0}
+.tm{display:flex;justify-content:space-between;font-size:12px;color:#999}
+.ctr{display:flex;justify-content:space-around;align-items:center;font-size:24px}
+.ctr button{padding:6px 12px;cursor:pointer}.ctr .off{opacity:.35}
+#pp{background:#fff;color:#000;border-radius:50%;width:52px;height:52px}
+#modal{position:fixed;inset:0;background:#000b;display:none;align-items:flex-end;z-index:5}
+#sheet{background:#1c1c20;width:100%;max-width:640px;margin:auto auto 0;border-radius:18px 18px 0 0;padding:18px;max-height:80vh;overflow:auto}
+#sheet .btn{display:block;width:100%;text-align:center}
+#sheet input[type=text]{width:100%;background:#2a2a30;border-radius:10px;padding:13px;margin-bottom:12px}
+label.chk{display:flex;gap:12px;padding:10px 0;align-items:center}label.chk input{width:22px;height:22px;accent-color:#ff3b47}
+#toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#fff;color:#000;padding:10px 16px;border-radius:20px;display:none;z-index:9;text-align:center;width:max-content;max-width:90%}
+</style></head><body>
+<h1 id="logo">♫ Spotimau</h1>
+<main id="view"></main>
+<div id="player">
+  <div class="t"><b id="pt"></b><small id="pa"></small></div>
+  <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Avance">
+  <div class="tm"><span id="c">0:00</span><span id="d">0:00</span></div>
+  <div class="ctr"><button id="sh" class="off" aria-label="Aleatorio">🔀</button><button id="pv" aria-label="Anterior">⏮</button><button id="pp" aria-label="Reproducir">▶</button><button id="nx" aria-label="Siguiente">⏭</button><button id="rp" class="off" aria-label="Repetir">🔁</button></div>
+</div>
+<nav><button data-v="songs">🎵 Canciones</button><button data-v="lists">📂 Listas</button></nav>
+<div id="modal"><div id="sheet"></div></div>
+<div id="toast"></div>
+<input id="fa" type="file" accept="audio/*,.mp3,.m4a,.opus,.ogg,.wav" multiple hidden>
+<input id="fi" type="file" hidden>
+<audio id="au"></audio>
+<script>
+const $=s=>document.querySelector(s), au=$('#au');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let db,songs=[],lists=[],view='songs',open=null,queue=[],cur=null,url=null,shuffle=false,repeat=false,mode=ls.get('spotimau-mode');
+const owner=()=>mode==='owner';
+
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=(n,m='readonly')=>db.transaction(n,m).objectStore(n);
+const put=(n,v)=>req(store(n,'readwrite').put(v));
+const del=(n,k)=>req(store(n,'readwrite').delete(k));
+const all=n=>req(store(n).getAll());
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',2800)}
+
+async function load(){
+  songs=(await all('songs')).sort((a,b)=>a.title.localeCompare(b.title,'es'));
+  lists=(await all('lists')).sort((a,b)=>a.name.localeCompare(b.name,'es'));
+  render();
+}
+const byIds=ids=>ids.map(i=>songs.find(s=>s.id===i)).filter(Boolean);
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+function rows(a){return a.map(s=>`<div class="row ${cur===s.id?'on':''}" data-id="${s.id}"><div class="art">${cur===s.id?'🔊':'🎵'}</div><div class="t"><b>${esc(s.title)}</b><small>${esc(s.artist||'')}</small></div>${owner()?'<button class="more" aria-label="Opciones">⋮</button>':''}</div>`).join('')}
+
+function render(){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===view));
+  const v=$('#view'), l=lists.find(x=>x.id===open);
+  if(view==='songs'){
+    v.innerHTML=`${owner()?'<button class="btn" data-a="add">＋ Agregar canciones</button>':'<button class="btn" data-a="import">📥 Recibir lista</button>'}
+    <input id="q" type="search" placeholder="Buscar canción o artista"><div id="res"></div>`;
+    search('');
+    $('#q').oninput=e=>search(e.target.value);
+  }else if(l){
+    const a=byIds(l.songs);
+    v.innerHTML=`<button class="btn g" data-a="back">← Listas</button><h2>${esc(l.name)}</h2>
+    <button class="btn" data-a="playlist">▶ Reproducir</button>
+    ${owner()?'<button class="btn g" data-a="choose">Elegir canciones</button><button class="btn g" data-a="export">📤 Enviar lista</button><button class="btn r" data-a="dellist">Borrar lista</button>':''}
+    <div id="res">${rows(a)||'<p class="empty">Esta lista está vacía.</p>'}</div>`;
+  }else{
+    v.innerHTML=`${owner()?'<button class="btn" data-a="newlist">＋ Nueva lista</button>':''}<button class="btn g" data-a="import">📥 Recibir lista</button>${owner()?'<button class="btn g" data-a="backup">💾 Respaldo completo</button>':''}`+
+    (lists.map(x=>`<div class="row" data-list="${x.id}"><div class="art">📂</div><div class="t"><b>${esc(x.name)}</b><small>${byIds(x.songs).length} canciones</small></div></div>`).join('')||'<p class="empty">Todavía no hay listas.</p>');
+  }
+}
+function search(q){
+  const a=songs.filter(s=>norm(s.title+' '+s.artist).includes(norm(q)));
+  $('#res').innerHTML=rows(a)||`<p class="empty">${songs.length?'No se encontró nada.':owner()?'Toque “Agregar canciones” y elija sus MP3.':'Toque “Recibir lista” y elija el archivo que le mandaron.'}</p>`;
+}
+
+function sheet(h){$('#sheet').innerHTML=h;$('#modal').style.display='flex'}
+const close=()=>$('#modal').style.display='none';
+$('#modal').onclick=e=>{if(e.target.id==='modal'&&mode)close()};
+
+function ask(title,value,done){
+  sheet(`<h2>${title}</h2><input type="text" id="in" value="${esc(value)}"><button class="btn" id="ok">Guardar</button>`);
+  $('#ok').onclick=async()=>{const t=$('#in').value.trim();if(!t)return;close();await done(t)};
+}
+
+async function play(id,q){
+  const s=songs.find(x=>x.id===id); if(!s)return;
+  if(q)queue=q;
+  cur=id;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(s.blob); au.src=url;
+  au.play().catch(()=>{});
+  $('#player').style.display='block';
+  $('#pt').textContent=s.title; $('#pa').textContent=s.artist||'';
+  if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:s.title,artist:s.artist||'Spotimau',artwork:[{src:'icon-512.png',sizes:'512x512',type:'image/png'}]});
+  document.querySelectorAll('.row[data-id]').forEach(r=>{const on=r.dataset.id===id;r.classList.toggle('on',on);r.querySelector('.art').textContent=on?'🔊':'🎵'});
+}
+function step(n,auto){
+  if(!queue.length)return;
+  let i=queue.indexOf(cur);
+  if(shuffle&&queue.length>1){let j;do{j=Math.floor(Math.random()*queue.length)}while(j===i);i=j}
+  else{ i+=n; if(auto&&i>=queue.length&&!repeat)return; i=(i+queue.length)%queue.length }
+  play(queue[i]);
+}
+const fmt=t=>isFinite(t)?Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0'):'0:00';
+au.ontimeupdate=()=>{$('#c').textContent=fmt(au.currentTime);$('#d').textContent=fmt(au.duration);if(au.duration)$('#seek').value=au.currentTime/au.duration*1000};
+au.onplay=()=>$('#pp').textContent='❚❚'; au.onpause=()=>$('#pp').textContent='▶';
+au.onended=()=>step(1,true);
+au.onerror=()=>toast('Este archivo no se puede reproducir');
+$('#seek').oninput=e=>{if(au.duration)au.currentTime=e.target.value/1000*au.duration};
+$('#pp').onclick=()=>au.paused?au.play():au.pause();
+$('#nx').onclick=()=>step(1); $('#pv').onclick=()=>au.currentTime>4?au.currentTime=0:step(-1);
+$('#sh').onclick=e=>{shuffle=!shuffle;e.currentTarget.classList.toggle('off',!shuffle)};
+$('#rp').onclick=e=>{repeat=!repeat;e.currentTarget.classList.toggle('off',!repeat)};
+if('mediaSession' in navigator){const m=navigator.mediaSession;m.setActionHandler('play',()=>au.play());m.setActionHandler('pause',()=>au.pause());m.setActionHandler('nexttrack',()=>step(1));m.setActionHandler('previoustrack',()=>step(-1))}
+
+$('#fa').onchange=async e=>{
+  const files=[...e.target.files]; let n=0;
+  for(const f of files){
+    const base=f.name.replace(/\.[^.]+$/,'').replace(/_/g,' ');
+    const p=base.split(' - ');
+    const s={id:uid(),title:(p.length>1?p.slice(1).join(' - '):base).trim(),artist:p.length>1?p[0].trim():'',blob:f,size:f.size};
+    if(songs.some(x=>x.title===s.title&&x.artist===s.artist&&x.size===s.size))continue;
+    try{await put('songs',s);songs.push(s);n++}catch(err){toast('No hay espacio suficiente en el celular');break}
+  }
+  e.target.value=''; await load(); toast(n+' canciones agregadas');
+};
+
+function exportList(l){
+  const a=byIds(l.songs); if(!a.length)return toast('La lista está vacía');
+  pack({list:{id:l.id,name:l.name,songs:a.map(s=>s.id)}},a,l.name.replace(/[^\p{L}\p{N} ]/gu,'').trim()||'lista','Archivo en Descargas. Mándelo por WhatsApp como documento.');
+}
+function backup(){
+  if(!songs.length)return toast('Todavía no hay canciones');
+  pack({lists},songs,'Respaldo Spotimau '+new Date().toLocaleDateString('sv'),'Respaldo en Descargas. Guárdelo en Drive.');
+}
+function pack(info,a,name,msg){
+  const meta=new TextEncoder().encode(JSON.stringify({...info,songs:a.map(s=>({id:s.id,title:s.title,artist:s.artist,size:s.blob.size,type:s.blob.type}))}));
+  const len=new DataView(new ArrayBuffer(4)); len.setUint32(0,meta.length);
+  const out=new Blob(['SPTM1',len.buffer,meta,...a.map(s=>s.blob)]);
+  const x=document.createElement('a'); x.href=URL.createObjectURL(out);
+  x.download=name+'.spotimau';
+  x.click(); setTimeout(()=>URL.revokeObjectURL(x.href),60000);
+  toast(msg);
+}
+async function importFile(f){
+  try{
+    if(await f.slice(0,5).text()!=='SPTM1')throw 0;
+    const n=new DataView(await f.slice(5,9).arrayBuffer()).getUint32(0);
+    const m=JSON.parse(await f.slice(9,9+n).text());
+    let pos=9+n;
+    if(pos+m.songs.reduce((t,s)=>t+s.size,0)!==f.size)throw 0;
+    toast('Guardando…');
+    for(const s of m.songs){
+      // se copian los bytes para que no dependan del archivo original
+      const blob=new Blob([await f.slice(pos,pos+s.size).arrayBuffer()],{type:s.type});
+      pos+=s.size;
+      await put('songs',{id:s.id,title:s.title,artist:s.artist,size:s.size,blob});
+    }
+    for(const l of m.lists||[m.list])await put('lists',l);
+    view='lists'; open=m.list?m.list.id:null; await load();
+    toast(m.list?'Lista “'+m.list.name+'” guardada':'Respaldo recuperado: '+m.songs.length+' canciones');
+  }catch(e){toast('No se pudo abrir: elija un archivo .spotimau completo')}
+}
+$('#fi').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importFile(f)};
+
+function songMenu(s){
+  sheet(`<h2>${esc(s.title)}</h2><button class="btn g" id="m1">Cambiar nombre</button><button class="btn g" id="m2">Cambiar artista</button><button class="btn r" id="m3">Borrar canción</button>`);
+  $('#m1').onclick=()=>ask('Nombre',s.title,async t=>{s.title=t;await put('songs',s);load()});
+  $('#m2').onclick=()=>ask('Artista',s.artist,async t=>{s.artist=t;await put('songs',s);load()});
+  $('#m3').onclick=async()=>{
+    if(!confirm('¿Borrar “'+s.title+'” de Spotimau?'))return;
+    await del('songs',s.id);
+    for(const l of lists)if(l.songs.includes(s.id)){l.songs=l.songs.filter(i=>i!==s.id);await put('lists',l)}
+    queue=queue.filter(i=>i!==s.id);
+    if(cur===s.id){au.pause();au.removeAttribute('src');cur=null;$('#player').style.display='none'}
+    close();load();
+  };
+}
+function choose(l){
+  if(!songs.length)return toast('Primero agregue canciones');
+  sheet(`<h2>Canciones de ${esc(l.name)}</h2>`+songs.map(s=>`<label class="chk"><input type="checkbox" value="${s.id}" ${l.songs.includes(s.id)?'checked':''}><span>${esc(s.title)}</span></label>`).join('')+'<button class="btn" id="ok">Guardar</button>');
+  $('#ok').onclick=async()=>{l.songs=[...document.querySelectorAll('#sheet input:checked')].map(i=>i.value);await put('lists',l);close();load()};
+}
+
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{view=b.dataset.v;open=null;render()});
+$('#view').onclick=async e=>{
+  const a=e.target.closest('[data-a]')?.dataset.a, l=lists.find(x=>x.id===open);
+  if(a==='add')return $('#fa').click();
+  if(a==='import')return $('#fi').click();
+  if(a==='backup')return backup();
+  if(a==='back'){open=null;return render()}
+  if(a==='newlist')return ask('Nombre de la lista','',async name=>{const n={id:uid(),name,songs:[]};await put('lists',n);open=n.id;await load()});
+  if(a==='playlist'){const q=byIds(l.songs).map(s=>s.id);return q.length?play(q[0],q):toast('La lista está vacía')}
+  if(a==='choose')return choose(l);
+  if(a==='export')return exportList(l);
+  if(a==='dellist'){if(confirm('¿Borrar la lista? Las canciones no se borran.')){await del('lists',l.id);open=null;load()}return}
+  const li=e.target.closest('[data-list]'); if(li){open=li.dataset.list;return render()}
+  const r=e.target.closest('[data-id]'); if(!r)return;
+  if(e.target.closest('.more'))return songMenu(songs.find(s=>s.id===r.dataset.id));
+  play(r.dataset.id,[...document.querySelectorAll('#res [data-id]')].map(x=>x.dataset.id));
+};
+
+function pickMode(){
+  sheet('<h2>¿Quién usa este celular?</h2><button class="btn" id="o">Soy Mauricio (agrego y edito)</button><button class="btn g" id="l">Solo escuchar</button>');
+  const set=m=>{mode=m;ls.set('spotimau-mode',m);close();render()};
+  $('#o').onclick=()=>set('owner'); $('#l').onclick=()=>set('listen');
+}
+// 5 toques en el título para cambiar de modo
+let taps=0,last=0;
+$('#logo').onclick=()=>{const n=Date.now();taps=n-last<600?taps+1:1;last=n;if(taps>=5){taps=0;pickMode()}};
+
+const o=indexedDB.open('spotimau',1);
+o.onupgradeneeded=()=>{o.result.createObjectStore('songs',{keyPath:'id'});o.result.createObjectStore('lists',{keyPath:'id'})};
+o.onsuccess=async()=>{db=o.result;await load();if(!mode)pickMode()};
+o.onerror=()=>$('#view').innerHTML='<p class="empty">No se pudo guardar en este navegador. Ábrala en Chrome sin modo incógnito.</p>';
+navigator.storage?.persist?.();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
