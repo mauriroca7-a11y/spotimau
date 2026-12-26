@@ -35,6 +35,7 @@ nav button{flex:1;padding:14px;color:#888}nav button.on{color:#fff;font-weight:7
 #sheet input[type=text]{width:100%;background:#2a2a30;border-radius:10px;padding:13px;margin-bottom:12px}
 label.chk{display:flex;gap:12px;padding:10px 0;align-items:center}label.chk input{width:22px;height:22px;accent-color:#ff3b47}
 #toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#fff;color:#000;padding:10px 16px;border-radius:20px;display:none;z-index:9;text-align:center;width:max-content;max-width:90%}
+#inst{position:fixed;top:10px;left:10px;right:10px;max-width:620px;margin:auto;background:#2a2a30;border-radius:16px;padding:14px 14px 4px;display:none;z-index:8;text-align:center;line-height:2.4;box-shadow:0 8px 30px #000a}
 </style></head><body>
 <h1 id="logo">♫ Spotimau</h1>
 <main id="view"></main>
@@ -47,6 +48,7 @@ label.chk{display:flex;gap:12px;padding:10px 0;align-items:center}label.chk inpu
 <nav><button data-v="songs">🎵 Canciones</button><button data-v="lists">📂 Listas</button></nav>
 <div id="modal"><div id="sheet"></div></div>
 <div id="toast"></div>
+<div id="inst"><b>¿Instalar Spotimau?</b><br><button class="btn" id="iy">Instalar</button><button class="btn g" id="in2">Ahora no</button></div>
 <input id="fa" type="file" accept="audio/*,.mp3,.m4a,.opus,.ogg,.wav" multiple hidden>
 <input id="fi" type="file" hidden>
 <audio id="au"></audio>
@@ -234,6 +236,14 @@ function pickMode(){
 // 5 toques en el título para cambiar de modo
 let taps=0,last=0;
 $('#logo').onclick=()=>{const n=Date.now();taps=n-last<600?taps+1:1;last=n;if(taps>=5){taps=0;pickMode()}};
+
+// aviso de instalación: desaparece solo a los 10 segundos
+let prompt_=null,hideT;
+const hideInst=()=>{clearTimeout(hideT);$('#inst').style.display='none'};
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();prompt_=e;$('#inst').style.display='block';clearTimeout(hideT);hideT=setTimeout(hideInst,10000)});
+window.addEventListener('appinstalled',()=>{hideInst();toast('Spotimau instalada')});
+$('#in2').onclick=hideInst;
+$('#iy').onclick=async()=>{hideInst();if(prompt_){prompt_.prompt();await prompt_.userChoice;prompt_=null}};
 
 const o=indexedDB.open('spotimau',1);
 o.onupgradeneeded=()=>{o.result.createObjectStore('songs',{keyPath:'id'});o.result.createObjectStore('lists',{keyPath:'id'})};
